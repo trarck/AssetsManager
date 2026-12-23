@@ -9,10 +9,6 @@ namespace YH.AssetManage
     public abstract class BaseReference
     {
         protected int m_RefCount=0;
-        //是否要缓存。
-        //资源都是要缓存
-        protected bool m_IsCached = false;
-
         protected bool m_Disposed = false;
 
         List<WeakReference> m_Owners=ListPool<WeakReference>.Get();
@@ -85,10 +81,9 @@ namespace YH.AssetManage
         }
         
 
-        void CheckRefCount()
+        internal void CheckRefCount()
         {
-            //if no ref remove id
-            if(m_RefCount==0 && GetOwnersRefCount()== 0)
+            if (isUnused())
             {
                 Dispose();
             }
@@ -109,7 +104,7 @@ namespace YH.AssetManage
 
         public bool isUnused()
         {
-            return m_RefCount==(isCache?1:0) && GetOwnersRefCount() == 0;
+            return !m_Disposed && m_RefCount == 0 && GetOwnersRefCount() == 0;
         }
 
         public virtual void Dispose(bool disposing, bool forceRemoveAll)
@@ -135,7 +130,6 @@ namespace YH.AssetManage
         public virtual void Reset()
         {
             m_RefCount = 0;
-            m_IsCached = false;
             m_Owners.Clear();
             m_Tags.Clear();
             id = 0;
@@ -213,37 +207,6 @@ namespace YH.AssetManage
             get
             {
                 return m_Tags.Count;
-            }
-        }
-
-        public bool isCache
-        {
-            get
-            {
-                return m_IsCached;
-            }
-
-            set
-            {
-                m_IsCached = value;
-            }
-        }
-
-        public void Cache()
-        {
-            if (!isCache)
-            {
-                isCache = true;
-                Retain();
-            }
-        }
-
-        public void UnCache()
-        {
-            if (isCache)
-            {
-                isCache = false;
-                Release();
             }
         }
 

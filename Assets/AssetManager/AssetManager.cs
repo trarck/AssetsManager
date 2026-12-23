@@ -101,10 +101,12 @@ namespace YH.AssetManage
 
         public void Clean()
         {
+			Application.lowMemory -= OnLowMemory;
 
 			if (m_LoaderManager != null)
 			{
 				m_LoaderManager.Clean();
+				m_LoaderManager = null;
 			}
 
 			if (m_ReferenceManager != null)
@@ -124,6 +126,7 @@ namespace YH.AssetManage
 				m_InfoManager.Clean();
 				m_InfoManager = null;
 			}
+			m_Inited = false;
         }
 
 		public void Update()
@@ -558,11 +561,17 @@ namespace YH.AssetManage
 #endregion
 		  		   
 #region Asset Ref 
+        /// <summary>
+        /// 清空 Asset 和 Bundle 缓存并检查失效的弱引用。需要继续使用的资源应由业务持有。
+        /// </summary>
         public void UnloadUnuseds()
         {
 			m_ReferenceManager.UnloadUnuseds();
         }
 
+        /// <summary>
+        /// 清除匹配标签的缓存。removeTag 控制是否移除仍存活对象的该标签。
+        /// </summary>
         public void UnloadUnuseds(int tag,bool removeTag=true)
         {
 			m_ReferenceManager.UnloadUnuseds(tag, removeTag);

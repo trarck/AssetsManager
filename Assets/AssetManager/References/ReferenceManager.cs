@@ -1,460 +1,313 @@
-﻿using System;
-using System.Collections;
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace YH.AssetManage
 {
-    public class ReferenceManager:IReferenceManager
+	public class ReferenceManager : IReferenceManager
 	{
-		//all loaded  asset bundles
-		Dictionary<ulong, AssetBundleReference> m_AssetBundles = null;
+		// 字典只用于查找。每个缓存集合为其中的每个对象持有一份引用。
+		readonly HashSet<AssetReference> m_CachedAssets = new HashSet<AssetReference>();
+		readonly HashSet<AssetBundleReference> m_CachedBundles = new HashSet<AssetBundleReference>();
 
-		//all loaded  assets
-		Dictionary<ulong, AssetReference> m_Assets = null;
-
-		public Dictionary<ulong, AssetBundleReference> assetBundles
-		{
-			get
-			{
-				return m_AssetBundles;
-			}
-			set
-			{
-				m_AssetBundles = value;
-			}
-		}
-
-		public Dictionary<ulong, AssetReference> assets
-		{
-			get
-			{
-				return m_Assets;
-			}
-			set
-			{
-				m_Assets = value;
-			}
-		}
+		public Dictionary<ulong, AssetReference> assets { get; set; }
+		public Dictionary<ulong, AssetBundleReference> assetBundles { get; set; }
 
 		public void Init()
 		{
-			m_AssetBundles = new Dictionary<ulong, AssetBundleReference>();
-			m_Assets = new Dictionary<ulong, AssetReference>();
+			if (assets != null && assetBundles != null)
+				Clean();
+
+			assets = new Dictionary<ulong, AssetReference>();
+			assetBundles = new Dictionary<ulong, AssetBundleReference>();
 		}
 
 		public void Clean()
 		{
-			m_Assets.Clear();
-			m_AssetBundles.Clear();
+			// 业务仍在持有的资源可以晚于管理器释放。
+			foreach (var asset in assets.Values)
+				asset.onDispose -= RemoveAssetReference;
+			foreach (var bundle in assetBundles.Values)
+				bundle.onDispose -= RemoveAssetBundleReference;
+
+			assets.Clear();
+			assetBundles.Clear();
+			UncacheAll();
 		}
 
-		#region Asset
 		public bool TryGetAsset(ulong assetPathHash, out AssetReference ar)
 		{
-			return m_Assets.TryGetValue(assetPathHash, out ar);
+			return assets.TryGetValue(assetPathHash, out ar);
 		}
 
 		public bool TryGetAsset(string assetPath, out AssetReference ar)
 		{
-            if (string.IsNullOrEmpty(assetPath))
-            {
+			if (string.IsNullOrEmpty(assetPath))
+			{
 				ar = null;
 				return false;
-            }
+			}
 			return TryGetAsset(xxHash.xxHash64.ComputeHash(assetPath), out ar);
 		}
 
 		public void AddAssetReference(AssetReference ar)
 		{
-			if (ar != null)
+			if (ar == null)
+				return;
+
+			assets.TryGetValue(ar.id, out var previous);
+			if (previous != ar)
 			{
-				m_Assets[ar.id] = ar;
-				//asset loader always standalone
-				ar.Cache();
+				if (previous != null)
+					RemoveAssetReference(previous);
+				assets[ar.id] = ar;
 				ar.onDispose += RemoveAssetReference;
 			}
+			CacheAsset(ar);
 		}
 
 		public void RemoveAssetReference(AssetReference ar)
 		{
-			m_Assets.Remove(ar.id);
+			if (assets.TryGetValue(ar.id, out var current) && current == ar)
+			{
+				assets.Remove(ar.id);
+				ar.onDispose -= RemoveAssetReference;
+				UncacheAsset(ar);
+			}
 		}
-		#endregion
 
-		#region AssetBundle
 		public bool TryGetAssetBundle(ulong assetBundlePath, out AssetBundleReference abr)
 		{
-			return m_AssetBundles.TryGetValue(assetBundlePath, out abr);
+			return assetBundles.TryGetValue(assetBundlePath, out abr);
 		}
 
-		public void AddAssetBundleReference(AssetBundleReference abr,bool cache)
+		public void AddAssetBundleReference(AssetBundleReference abr, bool cache)
 		{
-			if (abr != null)
-			{
-				m_AssetBundles[abr.id] = abr;
+			if (abr == null)
+				return;
 
-				if (cache)
-				{
-					abr.Cache();
-				}
-				else
-				{
-					abr.isCache = false;
-				}
+			assetBundles.TryGetValue(abr.id, out var previous);
+			if (previous != abr)
+			{
+				if (previous != null)
+					RemoveAssetBundleReference(previous);
+				assetBundles[abr.id] = abr;
 				abr.onDispose += RemoveAssetBundleReference;
 			}
+			if (cache)
+				CacheAssetBundle(abr);
 		}
 
 		public void RemoveAssetBundleReference(AssetBundleReference abr)
 		{
-			m_AssetBundles.Remove(abr.id);
+			if (assetBundles.TryGetValue(abr.id, out var current) && current == abr)
+			{
+				assetBundles.Remove(abr.id);
+				abr.onDispose -= RemoveAssetBundleReference;
+				UncacheAssetBundle(abr);
+			}
 		}
 
-		#endregion
+		public void CacheAsset(AssetReference ar)
+		{
+			if (ar == null || !assets.TryGetValue(ar.id, out var current) || current != ar)
+				return;
 
-		#region Unload unused
+			if (m_CachedAssets.Add(ar))
+				ar.Retain();
+		}
+
+		public void CacheAssetBundle(AssetBundleReference abr)
+		{
+			if (abr == null || !assetBundles.TryGetValue(abr.id, out var current) || current != abr)
+				return;
+
+			if (m_CachedBundles.Add(abr))
+				abr.Retain();
+		}
+
+		public bool IsAssetCached(AssetReference ar) => m_CachedAssets.Contains(ar);
+		public bool IsAssetBundleCached(AssetBundleReference abr) => m_CachedBundles.Contains(abr);
+
+		public void UncacheAsset(ulong assetName)
+		{
+			if (assets.TryGetValue(assetName, out var ar))
+				UncacheAsset(ar);
+		}
+
+		public void UncacheAsset(AssetReference ar)
+		{
+			if (m_CachedAssets.Remove(ar))
+				ar.Release();
+		}
+
+		public void UncacheAssetBundle(ulong assetBundleName)
+		{
+			if (assetBundles.TryGetValue(assetBundleName, out var abr))
+				UncacheAssetBundle(abr);
+		}
+
+		public void UncacheAssetBundle(AssetBundleReference abr)
+		{
+			if (m_CachedBundles.Remove(abr))
+				abr.Release();
+		}
+
+		public void UncacheAll()
+		{
+			ClearCaches();
+		}
+
+		// 两个集合都先移除本批缓存，再触发 Release。回调中新加的缓存留到下次清理。
+		void ClearCaches(int? tag = null)
+		{
+			var cachedAssets = DetachCache(m_CachedAssets, tag);
+			var cachedBundles = DetachCache(m_CachedBundles, tag);
+			try
+			{
+				ReleaseCache(cachedAssets);
+			}
+			finally
+			{
+				ReleaseCache(cachedBundles);
+			}
+		}
+
+		static List<T> DetachCache<T>(HashSet<T> cache, int? tag = null) where T : BaseReference
+		{
+			if (cache.Count == 0)
+				return null;
+
+			var pending = ListPool<T>.Get();
+			if (!tag.HasValue)
+			{
+				pending.AddRange(cache);
+				cache.Clear();
+				return pending;
+			}
+
+			foreach (var item in cache)
+			{
+				if (item.HaveTag(tag.Value))
+					pending.Add(item);
+			}
+			foreach (var item in pending)
+				cache.Remove(item);
+			return pending;
+		}
+
+		static void ReleaseCache<T>(List<T> pending) where T : BaseReference
+		{
+			if (pending == null)
+				return;
+
+			try
+			{
+				foreach (var item in pending)
+					item.Release();
+			}
+			finally
+			{
+				ListPool<T>.Release(pending);
+			}
+		}
+
+		// 弱引用的 Unity 对象销毁时不会主动调用 Release，清理时也要检查已退出缓存的资源。
+		static void CollectUnused<T>(Dictionary<ulong, T> loaded, int? tag = null) where T : BaseReference
+		{
+			if (loaded.Count == 0)
+				return;
+
+			var pending = ListPool<T>.Get();
+			try
+			{
+				foreach (var item in loaded.Values)
+				{
+					if ((!tag.HasValue || item.HaveTag(tag.Value)) && item.isUnused())
+						pending.Add(item);
+				}
+
+				foreach (var item in pending)
+					item.CheckRefCount();
+			}
+			finally
+			{
+				ListPool<T>.Release(pending);
+			}
+		}
+
+		public void UnloadUnusedAssets()
+		{
+			ReleaseCache(DetachCache(m_CachedAssets));
+			CollectUnused(assets);
+		}
+
+		public void UnloadUnusedAssets(int tag)
+		{
+			ReleaseCache(DetachCache(m_CachedAssets, tag));
+			CollectUnused(assets, tag);
+		}
+
+		public void UnloadUnusedBundles()
+		{
+			ReleaseCache(DetachCache(m_CachedBundles));
+			CollectUnused(assetBundles);
+		}
+
+		public void UnloadUnusedBundles(int tag)
+		{
+			ReleaseCache(DetachCache(m_CachedBundles, tag));
+			CollectUnused(assetBundles, tag);
+		}
+
 		public void UnloadUnuseds()
 		{
-			UnloadUnusedAssets();
-			UnloadUnusedBundles();
+			ClearCaches();
+			CollectUnused(assets);
+			CollectUnused(assetBundles);
 			Resources.UnloadUnusedAssets();
 		}
 
 		public void UnloadUnuseds(int tag, bool removeTag = true)
 		{
-			UnloadUnusedAssets(tag);
-			UnloadUnusedBundles(tag);
+			ClearCaches(tag);
+			CollectUnused(assets, tag);
+			CollectUnused(assetBundles, tag);
 			if (removeTag)
-			{
 				RemoveTags(tag);
-			}
 			Resources.UnloadUnusedAssets();
 		}
 
-		public void UnloadUnusedBundles()
-		{
-			if (m_AssetBundles.Count == 0)
-			{
-				return;
-			}
-
-			AssetBundleReference abr = null;
-
-			Stack<ulong> checkQueue = StackPool<ulong>.Get();
-			HashSet<ulong> checkings = HashSetPool<ulong>.Get();
-
-			foreach (ulong key in m_AssetBundles.Keys)
-			{
-				abr = m_AssetBundles[key];
-				if (abr.isCache)
-				{
-					checkQueue.Push(key);
-					checkings.Add(key);
-				}
-			}
-
-			Action<ulong> checkFun = (key) =>
-			{
-				abr = m_AssetBundles[key];
-				checkings.Remove(key);
-
-				if (abr.isUnused())
-				{
-					//check dependencies
-					if (abr.dependencies != null && abr.dependencies.Count > 0)
-					{
-						foreach (AssetBundleReference sub in abr.dependencies)
-						{
-							if (sub.isCache && !checkings.Contains(sub.id))
-							{
-								checkQueue.Push(sub.id);
-							}
-						}
-					}
-
-					abr.Dispose();
-					m_AssetBundles.Remove(key);
-				}
-			};
-
-			//recheck unused asset bundle
-			while (checkQueue.Count > 0)
-			{
-				checkFun(checkQueue.Pop());
-			}
-
-			StackPool<ulong>.Release(checkQueue);
-			HashSetPool<ulong>.Release(checkings);
-		}
-
-		public void UnloadUnusedBundles(int tag)
-		{
-			if (m_AssetBundles.Count == 0)
-			{
-				return;
-			}
-
-			AssetBundleReference abr = null;
-
-			Stack<ulong> checkQueue = StackPool<ulong>.Get();
-			HashSet<ulong> checkings = HashSetPool<ulong>.Get();
-
-
-			Action<ulong> checkFun = (key) =>
-			{
-				abr = m_AssetBundles[key];
-				checkings.Remove(key);
-
-				if (abr.isUnused())
-				{
-					//check dependencies
-					if (abr.dependencies != null && abr.dependencies.Count > 0)
-					{
-						foreach (AssetBundleReference sub in abr.dependencies)
-						{
-							//只有同样tag和空tag的ref才需要重新检查。
-							if (sub.isCache && (sub.tagCount == 0 || sub.HaveTag(tag)) && !checkings.Contains(sub.id))
-							{
-								checkQueue.Push(sub.id);
-							}
-						}
-					}
-
-					abr.Dispose();
-					m_AssetBundles.Remove(key);
-				}
-			};
-
-			foreach (ulong key in m_AssetBundles.Keys)
-			{
-				abr = m_AssetBundles[key];
-				if (abr.HaveTag(tag) && abr.isCache)
-				{
-					checkQueue.Push(key);
-					checkings.Add(key);
-				}
-			}
-
-			//recheck unused asset bundle
-			while (checkQueue.Count > 0)
-			{
-				checkFun(checkQueue.Pop());
-			}
-
-			StackPool<ulong>.Release(checkQueue);
-			HashSetPool<ulong>.Release(checkings);
-		}
-
-		public void UnloadUnusedAssets()
-		{
-			if (m_Assets.Count == 0)
-			{
-				return;
-			}
-			AssetReference ar = null;
-			List<ulong> keys = ListPool<ulong>.Get();
-			keys.AddRange(m_Assets.Keys);
-
-			for (int i = 0, l = keys.Count; i < l; ++i)
-			{
-				ar = m_Assets[keys[i]];
-				if (ar.isUnused())
-				{
-					ar.Dispose();
-					m_Assets.Remove(keys[i]);
-				}
-			}
-			ListPool<ulong>.Release(keys);
-		}
-
-		public void UnloadUnusedAssets(int tag)
-		{
-			if (m_Assets.Count == 0)
-			{
-				return;
-			}
-
-			AssetReference ar = null;
-			List<ulong> keys = ListPool<ulong>.Get();
-			keys.AddRange(m_Assets.Keys);
-
-			for (int i = 0, l = keys.Count; i < l; ++i)
-			{
-				ar = m_Assets[keys[i]];
-				if (ar.HaveTag(tag))
-				{
-					if (ar.isUnused())
-					{
-						ar.Dispose();
-						m_Assets.Remove(keys[i]);
-					}
-				}
-			}
-			ListPool<ulong>.Release(keys);
-		}
-	  
-		#endregion
-
-		#region uncache
-		void UncacheAllAssetBundles()
-		{
-			foreach (var iter in m_AssetBundles)
-			{
-				AssetBundleReference abr = iter.Value;
-				abr.UnCache();
-			}
-		}
-
-		void UncacheAllAssets()
-		{
-			foreach (var iter in m_Assets)
-			{
-				AssetReference ar = iter.Value;
-				ar.UnCache();
-			}
-		}
-
-		public void UncacheAll()
-		{
-			UncacheAllAssets();
-			UncacheAllAssetBundles();
-		}
-
-		/// <summary>
-		/// 
-		/// </summary>
-		/// <param name="assetBundleName"></param>
-		public void UncacheAssetBundle(ulong assetBundleName)
-		{
-			if (m_AssetBundles.ContainsKey(assetBundleName))
-			{
-				AssetBundleReference abr = m_AssetBundles[assetBundleName];
-				abr.UnCache();
-			}
-		}
-
-		public void UncacheAssetBundle(AssetBundleReference abr)
-		{
-			if (abr != null)
-			{
-				abr.UnCache();
-			}
-		}
-
-		public void UncacheAsset(ulong assetName)
-		{
-			if (m_Assets.ContainsKey(assetName))
-			{
-				AssetReference ar = m_Assets[assetName];
-				ar.UnCache();
-			}
-		}
-
-		public void UncacheAsset(AssetReference ar)
-		{
-			if (ar != null)
-			{
-				ar.UnCache();
-			}
-		}
-
-		#endregion
-
-		#region Remove tags
 		public void RemoveTags(int tag)
 		{
 			RemoveAssetsTag(tag);
 			RemoveAssetBundlesTag(tag);
 		}
 
-		protected void RemoveAssetBundlesTag(int tag)
-		{
-			if (m_AssetBundles.Count == 0)
-			{
-				return;
-			}
-
-			AssetBundleReference abr = null;
-			var iter = m_AssetBundles.GetEnumerator();
-			while (iter.MoveNext())
-			{
-				abr = iter.Current.Value;
-				if (abr.isCache && abr.HaveTag(tag))
-				{
-					abr.RemoveTag(tag);
-				}
-			}
-		}
-
 		protected void RemoveAssetsTag(int tag)
 		{
-			if (m_Assets.Count == 0)
-			{
-				return;
-			}
-
-			AssetReference ar = null;
-			var iter = m_Assets.GetEnumerator();
-			while (iter.MoveNext())
-			{
-				ar = iter.Current.Value;
-				if (ar.isCache && ar.HaveTag(tag))
-				{
-					ar.RemoveTag(tag);
-				}
-			}
+			foreach (var asset in assets.Values)
+				asset.RemoveTag(tag);
 		}
-		#endregion
 
-		/// <summary>
-		/// remove asset's asset bundle reference
-		/// </summary>
+		protected void RemoveAssetBundlesTag(int tag)
+		{
+			foreach (var bundle in assetBundles.Values)
+				bundle.RemoveTag(tag);
+		}
+
 		public void BreakAssetsBundleReferenceAll()
 		{
-			if (m_Assets.Count == 0)
-			{
-				return;
-			}
-
-			AssetReference ar = null;
-			var iter = m_Assets.GetEnumerator();
-			while (iter.MoveNext())
-			{
-				ar = iter.Current.Value;
-				if (ar.isCache)
-				{
-					ar.ReleaseBundleReference();
-				}
-			}
+			foreach (var asset in m_CachedAssets)
+				asset.ReleaseBundleReference();
 		}
 
-		/// <summary>
-		/// remove asset's asset bundle reference
-		/// when asset is loaded from asset bundle,normally asset bundle can be unload(false).
-		/// this can be reduce memory used.
-		/// 如果asset bunlde被多个asset引用，而同时加载这些asset的时候，不能一个一个删除，可以在加载完成后集中删除。
-		/// </summary>
-		/// <param name="tag"></param>
 		public void BreakAssetBundleReferenceByTag(int tag)
 		{
-			if (m_Assets.Count == 0)
+			foreach (var asset in m_CachedAssets)
 			{
-				return;
-			}
-
-			AssetReference ar = null;
-			var iter = m_Assets.GetEnumerator();
-			while (iter.MoveNext())
-			{
-				ar = iter.Current.Value;
-				if (ar.isCache && ar.HaveTag(tag))
-				{
-					ar.ReleaseBundleReference();
-				}
+				if (asset.HaveTag(tag))
+					asset.ReleaseBundleReference();
 			}
 		}
-
 	}
 }

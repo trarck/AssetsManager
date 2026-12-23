@@ -41,9 +41,41 @@ namespace Tests
         }
 
         [Test]
-        public void TestInfoLoad()
+        public void CleanThenInitStartsWithEmptyCaches()
         {
+            var asset = new AssetReference(null, 1);
+            bool disposed = false;
+            asset.onDispose += _ => disposed = true;
+            m_AssetManager.referenceManager.AddAssetReference(asset);
 
+            m_AssetManager.Clean();
+            m_AssetManager.Init();
+
+            Assert.IsTrue(disposed);
+            Assert.IsEmpty(m_AssetManager.assets);
+            Assert.IsEmpty(m_AssetManager.assetBundles);
         }
+
+#if !UNITY_EDITOR || ASSET_BUNDLE_LOADER
+        [Test]
+        public void TaggedBundleSurvivesCacheClearUntilBothSyncCallersRelease()
+        {
+            const int tag = 7;
+            var info = m_AssetManager.infoManager.GetAssetInfo("Assets/ArtResources/Prefabs/MyPrefab.prefab");
+            Assert.IsNotNull(info);
+            var first = m_AssetManager.LoadAssetBundleSync(info.bunldeId, tag, true);
+            var second = m_AssetManager.LoadAssetBundleSync(info.bunldeId, 0, false);
+            Assert.AreSame(first, second);
+            Assert.IsTrue(m_AssetManager.referenceManager.IsAssetBundleCached(first));
+
+            m_AssetManager.UnloadUnuseds(tag);
+            Assert.IsFalse(m_AssetManager.referenceManager.IsAssetBundleCached(first));
+            first.Release();
+            Assert.IsTrue(second.assetBundle != null);
+            second.Release();
+            Assert.IsFalse(m_AssetManager.assetBundles.ContainsKey(info.bunldeId));
+            Assert.IsTrue(second.assetBundle == null);
+        }
+#endif
     }
 }

@@ -42,10 +42,16 @@
             
         
     Result:
-        1.使用引用计数。
-        2.retain/release表示占用和释放。
-        3.缓存时计数加1，并用字段表示是否cache。防止清除cache时调用多次release。
-        4.主动加载要被缓存。依赖加载不缓存。
-        5.某一个资源加载完成后不要调用清除缓存函数，而在一批资源使用完成后调用。
-        6.如果加载的资源要异步使用(包括当前帧最后)要主动使用retain,使用完release。
-        
+        1. ReferenceManager 用两个字典查找已加载的 Asset 和 AssetBundle。字典本身不增加引用计数。
+        2. Asset 和 AssetBundle 分别使用独立的缓存集合。首次加入时 Retain 一次，移出时 Release 一次。
+           通过 AssetManager.Instance.referenceManager 的 CacheAsset、CacheAssetBundle 缓存已登记的资源，
+           通过 IsAssetCached、IsAssetBundleCached 查询，通过 UncacheAsset、UncacheAssetBundle 取消缓存。
+        3. 主动加载 Asset 默认加入缓存，命中已加载的 Asset 也会恢复缓存。Bundle 按 cache 参数决定是否加入，
+           cache=false 保留已有缓存。依赖包默认不缓存，可通过 AMSetting.CacheDependencyBundle 设置。
+        4. UncacheAll 撤销本批全部缓存引用。UnloadUnuseds 还检查已销毁的弱引用所有者，并调用 Unity 的
+           Resources.UnloadUnusedAssets。UnloadUnuseds(tag) 只撤销带该标签的缓存，每个对象只持有一份
+           缓存引用，多个标签不会增加引用。removeTag 控制是否从仍存活的对象上移除该标签。
+        5. 清理时，仍有业务引用或有效所有者的对象继续留在查找字典中。未重新缓存时，最后一次 Release
+           会立即释放资源及其依赖。清理回调中新加入的缓存留到下一次清理。
+        6. 要跨越清理继续使用 Asset，先 Retain，使用完 Release，或通过 Monitor 绑定 GameObject。
+           LoadAssetBundleSync 每次成功返回都为调用方持有一份独立的引用，每次都需要配对 Release。

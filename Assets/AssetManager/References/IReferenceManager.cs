@@ -31,6 +31,13 @@ namespace YH.AssetManage
 		void AddAssetBundleReference(AssetBundleReference abr, bool cache);
 		void RemoveAssetBundleReference(AssetBundleReference abr);
 
+		// 只对已登记的对象缓存。每个集合对同一对象最多持有一份引用。
+		void CacheAsset(AssetReference ar);
+		void CacheAssetBundle(AssetBundleReference abr);
+		bool IsAssetCached(AssetReference ar);
+		bool IsAssetBundleCached(AssetBundleReference abr);
+
+		// 清除缓存持有的引用，并检查弱引用的所有者是否已销毁。
 		void UnloadUnuseds();
 
 		void UnloadUnuseds(int tag, bool removeTag = true);

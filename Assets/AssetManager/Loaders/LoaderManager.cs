@@ -162,6 +162,7 @@ namespace YH.AssetManage
                 AMDebug.LogFormat("[LoaderManage]CreateAssetAsyncLoader  using loaded loader  {0}", path);
 				//refresh tag
 				ar.AddTag(tag);
+				m_ReferenceManager.CacheAsset(ar);
 
 				loader = CreateAssetCacheLoader(path);
 				loader.result = ar;
@@ -269,7 +270,7 @@ namespace YH.AssetManage
 				ar.AddTag(tag);
 
 				//cache asset
-				ar.Cache();
+				m_ReferenceManager.CacheAsset(ar);
 			}
 			else
 			{
@@ -318,6 +319,7 @@ namespace YH.AssetManage
 				AMDebug.LogFormat("[LoaderManage]CreateAssetAsyncLoader  using loaded loader  {0}", assetPathHash);
 				//refresh tag
 				ar.AddTag(tag);
+				m_ReferenceManager.CacheAsset(ar);
 
 				loader = CreateAssetCacheLoader(null);
 				loader.result = ar;
@@ -423,7 +425,7 @@ namespace YH.AssetManage
 				ar.AddTag(tag);
 
 				//cache asset
-				ar.Cache();
+				m_ReferenceManager.CacheAsset(ar);
 			}
 			else
 			{
@@ -572,7 +574,7 @@ namespace YH.AssetManage
 				//cache abr
 				if (cache)
 				{
-					abr.Cache();
+					m_ReferenceManager.CacheAssetBundle(abr);
 				}
 
 				//create call back loader
@@ -676,10 +678,12 @@ namespace YH.AssetManage
 				AMDebug.LogFormat("[LoaderManage]LoadAssetBundleSync bundle is loaded {0}", bundleId);
 				//refresh 
 				abr.AddTag(tag);
+				// 同步接口每次返回都为调用方持有一份引用，独立于缓存。
+				abr.Retain();
 
 				if (cache)
 				{
-					abr.Cache();
+					m_ReferenceManager.CacheAssetBundle(abr);
 				}
 			}
 			else
@@ -697,12 +701,13 @@ namespace YH.AssetManage
 					if (loader != null)
 					{
 						loader.state = Loader.State.Inited;
+						loader.AddParamTag(tag);
 						loader.SetCacheResult(cache);
 
 						loader.Start();
 						abr = loader.result;
 						//must retain . will be destory by loader clean
-						abr.Retain();
+						abr?.Retain();
 						OnAssetBundleBeforeLoaded(loader);
 						OnAssetBundleAfterLoaded(loader);
 					}
